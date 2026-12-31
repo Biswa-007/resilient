@@ -89,7 +89,10 @@ def attach_baseline_degradation(df: pd.DataFrame) -> pd.DataFrame:
     for col in (
         "algorithm",
         "detector",
+        "indirect_liveness_mode",
+        "never_heard_cap_unreachable",
         "reallocation_policy",
+        "topology",
         "bernoulli_loss",
         "num_robots",
         "num_tasks",

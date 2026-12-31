@@ -236,6 +236,13 @@ class FailureDetectionConfig(StrictModel):
     classifier_confirm_threshold: float = Field(default=0.70, gt=0.0, le=1.0)
     classifier_unreachable_threshold: float = Field(default=0.45, gt=0.0, le=1.0)
     recovery_stabilization_ticks: int = Field(default=5, ge=0)
+    indirect_liveness_mode: Literal[
+        "none",
+        "indirect_veto",
+        "liveness_gossip",
+    ] = "none"
+    never_heard_cap_unreachable: bool = False
+    liveness_gossip_veto_window: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def _check_timeouts(self) -> FailureDetectionConfig:

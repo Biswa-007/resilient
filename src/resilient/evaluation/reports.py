@@ -61,7 +61,17 @@ def generate_report(
 
     group_cols = [
         c
-        for c in ("scenario", "algorithm", "detector", "reallocation_policy", "bernoulli_loss", "num_robots")
+        for c in (
+            "scenario",
+            "algorithm",
+            "detector",
+            "indirect_liveness_mode",
+            "never_heard_cap_unreachable",
+            "reallocation_policy",
+            "topology",
+            "bernoulli_loss",
+            "num_robots",
+        )
         if c in df.columns
     ]
     agg = aggregate_results(df, group_by=group_cols)
@@ -74,7 +84,10 @@ def generate_report(
             for c in (
                 "algorithm",
                 "detector",
+                "indirect_liveness_mode",
+                "never_heard_cap_unreachable",
                 "reallocation_policy",
+                "topology",
                 "bernoulli_loss",
                 "num_robots",
                 "num_tasks",
@@ -147,6 +160,7 @@ def generate_report(
                 "scenario",
                 "algorithm",
                 "detector",
+                "topology",
                 "bernoulli_loss",
                 "n_trials",
                 "task_completion_rate_mean",

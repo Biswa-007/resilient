@@ -11,7 +11,7 @@ from resilient.agents.robot_state import (
     OperationalState,
     RobotInternalState,
 )
-from resilient.communication.message import Message, MessageType
+from resilient.communication.message import DEFAULT_MESSAGE_BYTES, Message, MessageType
 from resilient.coordination.assignment_manager import AssignmentManager
 from resilient.coordination.base_allocator import BaseAllocator
 from resilient.core.configuration import SimulationConfig
@@ -127,6 +127,10 @@ class DecisionEngine:
                 obs_peers = frozenset(str(p) for p in msg.payload.get("observed_peers", []))
                 nbr.observed_peers = obs_peers
                 state.last_heartbeat_timestamps[msg.sender_id] = tick
+                raw_liveness = msg.payload.get("peer_liveness")
+                peer_liveness: dict[str, int] | None = None
+                if isinstance(raw_liveness, dict):
+                    peer_liveness = {str(k): int(v) for k, v in raw_liveness.items()}
 
                 hb_transitions = self.failure_monitor.record_heartbeat(
                     msg.sender_id,
@@ -134,6 +138,7 @@ class DecisionEngine:
                     sent_tick=msg.send_time,
                     received_tick=tick,
                     observed_peers=obs_peers,
+                    peer_liveness=peer_liveness,
                 )
                 hb_stats = self.failure_monitor.heartbeats.get(msg.sender_id)
                 if hb_stats is not None:
@@ -537,23 +542,30 @@ class DecisionEngine:
                 if a.last_heard_tick is not None
                 and tick - a.last_heard_tick <= self.config.failure_detection.heartbeat_interval * 3
             )
+            hb_payload: dict[str, object] = {
+                "hb_seq": hb_seq,
+                "position": [round(state.position[0], 3), round(state.position[1], 3)],
+                "operational_state": state.operational_state.value,
+                "active_task_id": state.active_task_id,
+                "active_task_progress": round(active_prog, 3),
+                "observed_peers": observed,
+                "estimated_loss_rate": self.failure_monitor.heartbeats.mean_observed_loss(),
+            }
+            hb_size_bytes: int | None = None
+            if self.config.failure_detection.indirect_liveness_mode == "liveness_gossip":
+                liveness_map = self.failure_monitor.export_liveness_map(tick)
+                hb_payload["peer_liveness"] = liveness_map
+                hb_size_bytes = DEFAULT_MESSAGE_BYTES[MessageType.HEARTBEAT] + 12 * len(liveness_map)
             outgoing.append(
                 Message(
                     msg_id=f"{self.robot_id}:hb:{hb_seq}",
                     sender_id=self.robot_id,
                     receiver_id=None,
                     msg_type=MessageType.HEARTBEAT,
-                    payload={
-                        "hb_seq": hb_seq,
-                        "position": [round(state.position[0], 3), round(state.position[1], 3)],
-                        "operational_state": state.operational_state.value,
-                        "active_task_id": state.active_task_id,
-                        "active_task_progress": round(active_prog, 3),
-                        "observed_peers": observed,
-                        "estimated_loss_rate": self.failure_monitor.heartbeats.mean_observed_loss(),
-                    },
+                    payload=hb_payload,
                     send_time=tick,
                     seq_num=msg_seq,
+                    size_bytes=hb_size_bytes,
                 )
             )
             self._last_heartbeat_tx = tick
@@ -841,12 +853,17 @@ class DecisionEngine:
         emitted: list[tuple[str, str | None, dict[str, object]]],
     ) -> None:
         beliefs = self.allocator.get_owner_beliefs()
+        fd_cfg = self.config.failure_detection
+        use_indirect = fd_cfg.indirect_liveness_mode != "none"
+        reachable_set = set(self.failure_monitor._reachable_peers(tick)) if use_indirect else set()
         for tid in sorted(beliefs):
             owner = beliefs[tid]
             if owner is None or owner == self.robot_id:
                 continue
             lt = state.local_tasks.get(tid)
             if lt is None or lt.is_terminal:
+                continue
+            if use_indirect and self.failure_monitor.is_indirectly_alive(owner, tick, reachable_set):
                 continue
             owner_state = self.failure_monitor.get_state(owner)
             decision = self.realloc.should_reallocate(

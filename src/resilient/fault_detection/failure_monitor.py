@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -133,6 +133,8 @@ class FailureMonitor:
         self._last_vote_sent: dict[str, tuple[int, SuspicionState]] = {}
         self._recovered_since: dict[str, int] = {}
         self._last_hb_sent_tick: dict[str, int] = {}
+        # Monotonic transitive liveness: peer_id -> max origin_send_tick observed
+        self._peer_liveness: dict[str, int] = {}
         self._reset_tick: int = 0
 
     def register_peer(self, peer_id: str) -> None:
@@ -147,6 +149,7 @@ class FailureMonitor:
         sent_tick: int,
         received_tick: int,
         observed_peers: Iterable[str] = (),
+        peer_liveness: Mapping[str, int] | None = None,
     ) -> list[tuple[str, str, str]]:
         """Update tracker on incoming heartbeat and handle recovery transitions."""
         self.register_peer(peer_id)
@@ -158,6 +161,19 @@ class FailureMonitor:
                 ind_map = self._indirect_alive.setdefault(p, {})
                 if sent_tick > ind_map.get(peer_id, -1):
                     ind_map[peer_id] = sent_tick
+
+        # Advance direct subject liveness monotonically using the subject's own send tick.
+        if sent_tick <= received_tick and sent_tick > self._peer_liveness.get(peer_id, -1):
+            self._peer_liveness[peer_id] = sent_tick
+
+        # Merge transitive liveness ONLY in liveness_gossip mode (monotonic max prevents loops).
+        if self.config.indirect_liveness_mode == "liveness_gossip" and peer_liveness:
+            for p, origin_tick in peer_liveness.items():
+                if p == self.robot_id or origin_tick > received_tick:
+                    continue
+                if origin_tick > self._peer_liveness.get(p, -1):
+                    self.register_peer(p)
+                    self._peer_liveness[p] = origin_tick
 
         prev_sent = self._last_hb_sent_tick.get(peer_id, -1)
         if sent_tick < prev_sent:
@@ -219,6 +235,56 @@ class FailureMonitor:
             if assessment.last_heard_tick is not None and current_tick - assessment.last_heard_tick <= fresh_window:
                 reachable.append(pid)
         return reachable
+
+    def _gossip_veto_window(self) -> int:
+        if self.config.liveness_gossip_veto_window is not None:
+            return self.config.liveness_gossip_veto_window
+        return max(self.config.confirmed_fail_timeout, self.config.heartbeat_interval * 4)
+
+    def export_liveness_map(self, current_tick: int, *, max_age: int | None = None) -> dict[str, int]:
+        """Export self + fresh peer ``origin_send_tick`` entries for transitive gossip."""
+        window = max_age if max_age is not None else self._gossip_veto_window()
+        out: dict[str, int] = {self.robot_id: current_tick}
+        for pid, origin_tick in self._peer_liveness.items():
+            if pid != self.robot_id and (current_tick - origin_tick) < window:
+                out[pid] = origin_tick
+        return out
+
+    def is_indirectly_alive(self, target_id: str, current_tick: int, reachable: set[str]) -> bool:
+        """True iff local indirect evidence indicates ``target_id`` is alive within freshness bounds."""
+        mode = self.config.indirect_liveness_mode
+        if mode == "indirect_veto":
+            return self._indirect_alive_count(target_id, current_tick, reachable) > 0
+        if mode == "liveness_gossip":
+            origin = self._peer_liveness.get(target_id)
+            if origin is None:
+                return False
+            return (current_tick - origin) < self._gossip_veto_window()
+        return False
+
+    def _apply_confirmation_guards(
+        self,
+        peer_id: str,
+        assessment: PeerAssessment,
+        target_state: SuspicionState,
+        uncertainty: float,
+        reason: str,
+        current_tick: int,
+        reachable_set: set[str],
+    ) -> tuple[SuspicionState, float, str]:
+        if target_state != SuspicionState.CONFIRMED_FAILED:
+            return (target_state, uncertainty, reason)
+        if self.config.never_heard_cap_unreachable and assessment.last_heard_tick is None:
+            return (SuspicionState.UNREACHABLE, max(uncertainty, 0.65), "never_heard_cap")
+        if self.config.indirect_liveness_mode != "none" and self.is_indirectly_alive(
+            peer_id, current_tick, reachable_set
+        ):
+            return (
+                SuspicionState.UNREACHABLE,
+                max(uncertainty, 0.60),
+                f"{self.config.indirect_liveness_mode}_veto",
+            )
+        return (target_state, uncertainty, reason)
 
     def _indirect_alive_count(self, target_id: str, current_tick: int, reachable: set[str]) -> int:
         reports = self._indirect_alive.get(target_id, {})
@@ -306,11 +372,16 @@ class FailureMonitor:
                 )
                 result = self.classifier.classify(ev_bundle)
                 target_state = result.state
+                c_unc = result.uncertainty
+                c_reason = result.rationale
+                target_state, c_unc, c_reason = self._apply_confirmation_guards(
+                    peer_id, assessment, target_state, c_unc, c_reason, current_tick, reachable_set
+                )
                 changed = assessment.transition(
                     target_state,
                     current_tick,
-                    confidence=1.0 - result.uncertainty * 0.5,
-                    uncertainty=result.uncertainty,
+                    confidence=1.0 - c_unc * 0.5,
+                    uncertainty=c_unc,
                     evidence={
                         "p_node_failure": result.p_node_failure,
                         "p_comm_loss": result.p_comm_loss,
@@ -318,7 +389,7 @@ class FailureMonitor:
                         "used": list(result.evidence_used),
                     },
                     evidence_missing=result.evidence_missing,
-                    reason=result.rationale,
+                    reason=c_reason,
                 )
             else:
                 decision = self.base_detector.evaluate(peer_id, stats, elapsed, current_tick)
@@ -357,6 +428,9 @@ class FailureMonitor:
                         else:
                             reason = f"consensus_confirmed:quorum={vote_frac:.2f}"
 
+                target_state, uncertainty, reason = self._apply_confirmation_guards(
+                    peer_id, assessment, target_state, uncertainty, reason, current_tick, reachable_set
+                )
                 changed = assessment.transition(
                     target_state,
                     current_tick,
@@ -462,5 +536,6 @@ class FailureMonitor:
         self._last_vote_sent.clear()
         self._recovered_since.clear()
         self._last_hb_sent_tick.clear()
+        self._peer_liveness.clear()
         self._reset_tick = tick
 
