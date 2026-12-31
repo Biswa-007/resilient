@@ -1,0 +1,29 @@
+# Scenario C: Correlated bursty packet loss (Gilbert-Elliott model)
+scenario_name: bursty_packet_loss
+duration_ticks: 800
+dt: 1.0
+seed: 42
+robots:
+  count: 10
+tasks:
+  count: 30
+coordination:
+  algorithm: cbba
+communication:
+  topology: full
+  loss_model: gilbert_elliott
+  ge_p_gb: 0.08
+  ge_p_bg: 0.15
+  ge_eps_good: 0.02
+  ge_eps_bad: 0.90
+  latency_model: uniform
+  min_delay: 1
+  uniform_low: 1
+  uniform_high: 4
+failure_detection:
+  detector: adaptive_ewma
+  heartbeat_interval: 5
+recovery:
+  reallocation_policy: wait_until_confirmed
+record_events: true
+

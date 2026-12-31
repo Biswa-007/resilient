@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Testing & tooling
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Experiment generated outputs (keep configs and READMEs)
+experiments/results/*
+!experiments/results/.gitkeep
+experiments/analysis/*
+!experiments/analysis/.gitkeep
+*.jsonl
+*.parquet
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+*.swp
+*.swo
+
+# Secrets & local env
+.env
+.env.*
+*.pem
+*.key
+

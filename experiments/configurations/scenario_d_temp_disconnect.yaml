@@ -1,0 +1,40 @@
+# Scenario D: Temporary disconnection (R3 isolated while operational, then reconnects)
+scenario_name: temporary_disconnection
+duration_ticks: 600
+dt: 1.0
+seed: 42
+world:
+  width: 100.0
+  height: 100.0
+robots:
+  count: 10
+tasks:
+  count: 30
+coordination:
+  algorithm: cbba
+communication:
+  topology: full
+  loss_model: none
+  min_delay: 1
+failure_detection:
+  detector: consensus
+  heartbeat_interval: 5
+  suspect_timeout: 15
+  unreachable_timeout: 30
+  confirmed_fail_timeout: 60
+recovery:
+  reallocation_policy: lease_expiry
+  lease_enabled: true
+  lease_duration: 45
+  reconciliation_enabled: true
+fault_schedule:
+  - tick: 80
+    event_type: isolate_robot
+    robot_ids: ["r3"]
+    note: "r3 loses communication while remaining operational"
+  - tick: 280
+    event_type: reconnect_robot
+    robot_ids: ["r3"]
+    note: "r3 reconnects and reconciles"
+record_events: true
+

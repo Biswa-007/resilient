@@ -1,0 +1,41 @@
+# Sample baseline experiment configuration (Scenario A)
+scenario_name: baseline
+duration_ticks: 1000
+dt: 1.0
+seed: 42
+world:
+  width: 100.0
+  height: 100.0
+  grid_resolution: 2.0
+robots:
+  count: 10
+  default_speed: 2.0
+  default_work_rate: 1.0
+  placement: random
+tasks:
+  count: 30
+  distribution: uniform
+  initial_knowledge: full
+coordination:
+  algorithm: cbba
+  cbba_max_bundle_size: 5
+  cbba_consensus_interval: 1
+communication:
+  topology: full
+  loss_model: none
+  latency_model: constant
+  min_delay: 1
+  constant_delay: 1
+failure_detection:
+  detector: fixed
+  heartbeat_interval: 5
+  suspect_timeout: 15
+  unreachable_timeout: 30
+  confirmed_fail_timeout: 60
+recovery:
+  reallocation_policy: wait_until_confirmed
+  lease_enabled: true
+  reconciliation_enabled: true
+record_events: true
+record_snapshots: false
+
